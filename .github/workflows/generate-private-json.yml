@@ -1,0 +1,92 @@
+name: Generate private SF Symbols JSON
+
+on:
+  push:
+    branches:
+      - codex/sf-catalog-json-export
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  export:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build searchable JSON catalog
+        shell: bash
+        run: |
+          node <<'NODE'
+          const fs = require("fs");
+          const path = require("path");
+
+          const root = path.join(process.cwd(), "symbols");
+          const files = fs.readdirSync(root)
+            .filter((file) => file.toLowerCase().endsWith(".svg"))
+            .sort((a, b) => a.localeCompare(b));
+
+          function adaptiveSvg(svg) {
+            let out = svg.replace(/^\s*<\?xml[^>]*>\s*/i, "").trim();
+            const adaptive = (value) => {
+              const color = value.trim().toLowerCase();
+              return color !== "none" &&
+                color !== "currentcolor" &&
+                color !== "transparent" &&
+                !color.startsWith("url(") &&
+                !color.startsWith("var(") &&
+                !color.startsWith("context-");
+            };
+            out = out.replace(/\b(fill|stroke)\s*=\s*(["'])(.*?)\2/gi,
+              (whole, property, quote, value) =>
+                adaptive(value) ? `${property}=${quote}currentColor${quote}` : whole
+            );
+            out = out.replace(/\b(fill|stroke)\s*:\s*([^;"'}]+)/gi,
+              (whole, property, value) => adaptive(value) ? `${property}:currentColor` : whole
+            );
+            out = out.replace(/<svg\b([^>]*)>/i, (whole, attributes) => {
+              let attrs = attributes
+                .replace(/\swidth\s*=\s*(["']).*?\1/i, ' width="24"')
+                .replace(/\sheight\s*=\s*(["']).*?\1/i, ' height="24"');
+              if (!/\swidth\s*=/i.test(attrs)) attrs += ' width="24"';
+              if (!/\sheight\s*=/i.test(attrs)) attrs += ' height="24"';
+              if (!/\sfill\s*=/i.test(attrs)) attrs += ' fill="currentColor"';
+              return `<svg${attrs}>`;
+            });
+            return out;
+          }
+
+          const symbols = files.map((file) => ({
+            name: path.basename(file, ".svg"),
+            svg: adaptiveSvg(fs.readFileSync(path.join(root, file), "utf8")),
+          }));
+
+          const searchIndex = Object.fromEntries(
+            symbols.map(({ name }, index) => [name, index])
+          );
+
+          fs.writeFileSync("sf-symbols-currentcolor.json", JSON.stringify({
+            format: "sf-symbols-svg-catalog/v1",
+            source: "viniciusnevesdev/sfsymbols-svg (SF Symbols 7)",
+            generatedAt: new Date().toISOString(),
+            normalization: {
+              width: 24,
+              height: 24,
+              explicitPaint: "currentColor",
+              fillOpacity: "preserved"
+            },
+            searchIndex,
+            symbols
+          }));
+
+          console.log(`Generated ${symbols.length} symbols.`);
+          NODE
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sf-symbols-currentcolor-json
+          path: sf-symbols-currentcolor.json
+          retention-days: 1
+          compression-level: 9
