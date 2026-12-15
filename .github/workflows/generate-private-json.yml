@@ -70,7 +70,7 @@ jobs:
           }
 
           const symbols = iconRecords
-            .filter(({ family }) => typeof family === "string" && family.length > 0)
+            .filter(({ style }) => typeof style === "string" && style.length > 0)
             .map((icon) => ({
               name: icon.sourceName,
               svg: svgFor(icon),
