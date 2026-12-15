@@ -45,6 +45,7 @@ jobs:
           fs.writeFileSync("sf-symbols-8-introspection.json", JSON.stringify({
             exportCount: Object.keys(mod).length,
             svgPathDataExample: mod.sf00Circle?.svgPathData,
+            brandSamples: Object.values(mod).filter((value) => value && typeof value === "object" && value.categories?.some((category) => String(category).toLowerCase() === "brands")).slice(0, 30).map(({iconName, sourceName, family, style, categories, keywords}) => ({iconName, sourceName, family, style, categories, keywords})),
             samples
           }, null, 2));
 
