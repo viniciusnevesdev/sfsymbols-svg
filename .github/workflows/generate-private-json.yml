@@ -48,52 +48,33 @@ jobs:
             samples
           }, null, 2));
 
-          const iconRecords = Object.entries(mod)
-            .map(([exportName, value]) => ({ exportName, value }))
-            .filter(({ value }) => value && typeof value === "object" && typeof value.name === "string");
+          const iconRecords = Object.values(mod)
+            .filter((value) =>
+              value && typeof value === "object" &&
+              typeof value.sourceName === "string" &&
+              Array.isArray(value.svgPathData) &&
+              typeof value.viewBox === "string"
+            );
 
-          const withSvg = iconRecords.filter(({ value }) =>
-            typeof value.svg === "string" ||
-            typeof value.svgContent === "string" ||
-            typeof value.content === "string"
-          );
-
-          if (withSvg.length < 7000) {
-            console.log("Unable to identify SVG field automatically.");
-            console.log(JSON.stringify(samples.slice(0, 3), null, 2));
-            process.exit(0);
+          function svgFor(icon) {
+            const paths = icon.svgPathData.map((path) => {
+              const opacity = Number.isFinite(path.fillOpacity) && path.fillOpacity !== 1
+                ? ` fill-opacity="${path.fillOpacity}"`
+                : "";
+              const fillRule = path.fillRule ? ` fill-rule="${path.fillRule}"` : "";
+              const clipRule = path.clipRule ? ` clip-rule="${path.clipRule}"` : "";
+              return `<path d="${path.d}" fill="currentColor"${opacity}${fillRule}${clipRule}/>`;
+            }).join("");
+            return `<svg xmlns="http://www.w3.org/2000/svg" version="1.1" viewBox="${icon.viewBox}" width="24" height="24">${paths}</svg>`;
           }
 
-          function normalize(svg) {
-            let out = svg.replace(/^\s*<\?xml[^>]*>\s*/i, "").trim();
-            const adaptive = (value) => {
-              const color = value.trim().toLowerCase();
-              return color !== "none" && color !== "currentcolor" && color !== "transparent" &&
-                !color.startsWith("url(") && !color.startsWith("var(") && !color.startsWith("context-");
-            };
-            out = out.replace(/\b(fill|stroke)\s*=\s*(["'])(.*?)\2/gi,
-              (all, property, quote, value) => adaptive(value) ? `${property}=${quote}currentColor${quote}` : all
-            );
-            out = out.replace(/\b(fill|stroke)\s*:\s*([^;"'}]+)/gi,
-              (all, property, value) => adaptive(value) ? `${property}:currentColor` : all
-            );
-            out = out.replace(/<svg\b([^>]*)>/i, (all, attributes) => {
-              let attrs = attributes
-                .replace(/\swidth\s*=\s*(["']).*?\1/i, ' width="24"')
-                .replace(/\sheight\s*=\s*(["']).*?\1/i, ' height="24"');
-              if (!/\swidth\s*=/i.test(attrs)) attrs += ' width="24"';
-              if (!/\sheight\s*=/i.test(attrs)) attrs += ' height="24"';
-              if (!/\sfill\s*=/i.test(attrs)) attrs += ' fill="currentColor"';
-              return `<svg${attrs}>`;
-            });
-            return out;
-          }
-
-          const symbols = withSvg
-            .filter(({ value }) => !value.isBrand)
-            .map(({ value }) => ({
-              name: value.name,
-              svg: normalize(value.svg ?? value.svgContent ?? value.content)
+          const symbols = iconRecords
+            .filter(({ categories }) => !categories.some((category) => String(category).toLowerCase() === "brands"))
+            .map((icon) => ({
+              name: icon.sourceName,
+              svg: svgFor(icon),
+              categories: icon.categories,
+              keywords: icon.keywords
             }))
             .sort((a, b) => a.name.localeCompare(b.name));
 
@@ -104,7 +85,7 @@ jobs:
 
           fs.writeFileSync("sf-symbols-8-currentcolor.json", JSON.stringify({
             format: "sf-symbols-svg-catalog/v1",
-            source: "@bradleyhodges/sfsymbols 8.1.3; Apple SF Symbols 8 regular weight only",
+            source: "@bradleyhodges/sfsymbols 8.1.3; Apple SF Symbols 8 regular weight",
             generatedAt: new Date().toISOString(),
             normalization: {
               width: 24, height: 24, explicitPaint: "currentColor", fillOpacity: "preserved"
