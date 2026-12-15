@@ -1,4 +1,4 @@
-name: Generate private SF Symbols JSON
+name: Generate SF Symbols 8 JSON
 
 on:
   push:
@@ -14,39 +14,69 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
 
-      - name: Build searchable JSON catalog
-        shell: bash
+      - name: Download SF Symbols 8 data package
         run: |
-          node <<'NODE'
-          const fs = require("fs");
-          const path = require("path");
+          mkdir work
+          cd work
+          npm init -y
+          npm install --ignore-scripts @bradleyhodges/sfsymbols@8.1.3
 
-          const root = path.join(process.cwd(), "symbols");
-          const files = fs.readdirSync(root)
-            .filter((file) => file.toLowerCase().endsWith(".svg"))
-            .sort((a, b) => a.localeCompare(b));
+      - name: Build validated Apple-only JSON catalog
+        working-directory: work
+        run: |
+          node --input-type=module <<'NODE'
+          import fs from "node:fs";
 
-          function adaptiveSvg(svg) {
+          const mod = await import("@bradleyhodges/sfsymbols");
+          const samples = Object.entries(mod)
+            .filter(([, value]) => value && typeof value === "object")
+            .slice(0, 20)
+            .map(([key, value]) => ({
+              exportName: key,
+              keys: Object.keys(value),
+              value: Object.fromEntries(Object.entries(value).map(([k, v]) => [
+                k, typeof v === "string" ? v.slice(0, 120) : Array.isArray(v) ? "array" : typeof v
+              ]))
+            }));
+          fs.writeFileSync("sf-symbols-8-introspection.json", JSON.stringify({
+            exportCount: Object.keys(mod).length,
+            samples
+          }, null, 2));
+
+          const iconRecords = Object.entries(mod)
+            .map(([exportName, value]) => ({ exportName, value }))
+            .filter(({ value }) => value && typeof value === "object" && typeof value.name === "string");
+
+          const withSvg = iconRecords.filter(({ value }) =>
+            typeof value.svg === "string" ||
+            typeof value.svgContent === "string" ||
+            typeof value.content === "string"
+          );
+
+          if (withSvg.length < 7000) {
+            console.log("Unable to identify SVG field automatically.");
+            console.log(JSON.stringify(samples.slice(0, 3), null, 2));
+            process.exit(0);
+          }
+
+          function normalize(svg) {
             let out = svg.replace(/^\s*<\?xml[^>]*>\s*/i, "").trim();
             const adaptive = (value) => {
               const color = value.trim().toLowerCase();
-              return color !== "none" &&
-                color !== "currentcolor" &&
-                color !== "transparent" &&
-                !color.startsWith("url(") &&
-                !color.startsWith("var(") &&
-                !color.startsWith("context-");
+              return color !== "none" && color !== "currentcolor" && color !== "transparent" &&
+                !color.startsWith("url(") && !color.startsWith("var(") && !color.startsWith("context-");
             };
             out = out.replace(/\b(fill|stroke)\s*=\s*(["'])(.*?)\2/gi,
-              (whole, property, quote, value) =>
-                adaptive(value) ? `${property}=${quote}currentColor${quote}` : whole
+              (all, property, quote, value) => adaptive(value) ? `${property}=${quote}currentColor${quote}` : all
             );
             out = out.replace(/\b(fill|stroke)\s*:\s*([^;"'}]+)/gi,
-              (whole, property, value) => adaptive(value) ? `${property}:currentColor` : whole
+              (all, property, value) => adaptive(value) ? `${property}:currentColor` : all
             );
-            out = out.replace(/<svg\b([^>]*)>/i, (whole, attributes) => {
+            out = out.replace(/<svg\b([^>]*)>/i, (all, attributes) => {
               let attrs = attributes
                 .replace(/\swidth\s*=\s*(["']).*?\1/i, ' width="24"')
                 .replace(/\sheight\s*=\s*(["']).*?\1/i, ' height="24"');
@@ -58,35 +88,38 @@ jobs:
             return out;
           }
 
-          const symbols = files.map((file) => ({
-            name: path.basename(file, ".svg"),
-            svg: adaptiveSvg(fs.readFileSync(path.join(root, file), "utf8")),
-          }));
+          const symbols = withSvg
+            .filter(({ value }) => !value.isBrand)
+            .map(({ value }) => ({
+              name: value.name,
+              svg: normalize(value.svg ?? value.svgContent ?? value.content)
+            }))
+            .sort((a, b) => a.name.localeCompare(b.name));
 
-          const searchIndex = Object.fromEntries(
-            symbols.map(({ name }, index) => [name, index])
-          );
+          const distinct = new Set(symbols.map(({name}) => name));
+          if (symbols.length !== 7502 || distinct.size !== symbols.length) {
+            throw new Error(`Expected 7,502 distinct Apple symbols; got ${symbols.length} records and ${distinct.size} names.`);
+          }
 
-          fs.writeFileSync("sf-symbols-currentcolor.json", JSON.stringify({
+          fs.writeFileSync("sf-symbols-8-currentcolor.json", JSON.stringify({
             format: "sf-symbols-svg-catalog/v1",
-            source: "viniciusnevesdev/sfsymbols-svg (SF Symbols 7)",
+            source: "@bradleyhodges/sfsymbols 8.1.3; Apple SF Symbols 8 regular weight only",
             generatedAt: new Date().toISOString(),
             normalization: {
-              width: 24,
-              height: 24,
-              explicitPaint: "currentColor",
-              fillOpacity: "preserved"
+              width: 24, height: 24, explicitPaint: "currentColor", fillOpacity: "preserved"
             },
-            searchIndex,
+            searchIndex: Object.fromEntries(symbols.map(({name}, index) => [name, index])),
             symbols
           }));
-
-          console.log(`Generated ${symbols.length} symbols.`);
+          console.log(`Generated ${symbols.length} Apple SF Symbols 8 SVG entries.`);
           NODE
 
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
-          name: sf-symbols-currentcolor-json
-          path: sf-symbols-currentcolor.json
+          name: sf-symbols-8-currentcolor-json
+          path: |
+            work/sf-symbols-8-currentcolor.json
+            work/sf-symbols-8-introspection.json
           retention-days: 1
           compression-level: 9
