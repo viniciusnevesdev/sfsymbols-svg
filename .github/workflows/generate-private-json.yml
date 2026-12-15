@@ -69,8 +69,11 @@ jobs:
             return `<svg xmlns="http://www.w3.org/2000/svg" version="1.1" viewBox="${icon.viewBox}" width="24" height="24">${paths}</svg>`;
           }
 
-          const symbols = iconRecords
-            
+          const uniqueRecordsByName = new Map();
+          for (const icon of iconRecords) {
+            if (!uniqueRecordsByName.has(icon.sourceName)) uniqueRecordsByName.set(icon.sourceName, icon);
+          }
+          const symbols = [...uniqueRecordsByName.values()]
             .map((icon) => ({
               name: icon.sourceName,
               svg: svgFor(icon),
@@ -80,13 +83,13 @@ jobs:
             .sort((a, b) => a.name.localeCompare(b.name));
 
           const distinct = new Set(symbols.map(({name}) => name));
-          if (symbols.length !== 8111 || distinct.size !== symbols.length) {
-            throw new Error(`Expected 8,111 distinct SF Symbols 8 package records; got ${symbols.length} records and ${distinct.size} names.`);
+          if (symbols.length !== 7502 || distinct.size !== symbols.length) {
+            throw new Error(`Expected 7,502 distinct SF Symbols 8 names; got ${symbols.length} records and ${distinct.size} names.`);
           }
 
           fs.writeFileSync("sf-symbols-8-currentcolor.json", JSON.stringify({
             format: "sf-symbols-svg-catalog/v1",
-            source: "@bradleyhodges/sfsymbols 8.1.3; complete SF Symbols 8 package (includes package supplementary records)",
+            source: "@bradleyhodges/sfsymbols 8.1.3; SF Symbols 8 regular weight, deduplicated by official source name",
             generatedAt: new Date().toISOString(),
             normalization: {
               width: 24, height: 24, explicitPaint: "currentColor", fillOpacity: "preserved"
