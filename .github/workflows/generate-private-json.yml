@@ -44,6 +44,7 @@ jobs:
             }));
           fs.writeFileSync("sf-symbols-8-introspection.json", JSON.stringify({
             exportCount: Object.keys(mod).length,
+            svgPathDataExample: mod.sf00Circle?.svgPathData,
             samples
           }, null, 2));
 
