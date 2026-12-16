@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   export:
@@ -100,12 +100,42 @@ jobs:
           console.log(`Generated ${symbols.length} SF Symbols 8 package SVG entries.`);
           NODE
 
+      - name: Validate JSON and SVG XML and generate checksums
+        working-directory: work
+        run: |
+          python3 - <<'PY'
+          import json, xml.etree.ElementTree as ET
+          from pathlib import Path
+          data = json.loads(Path('sf-symbols-8-currentcolor.json').read_text())
+          symbols = data['symbols']
+          assert len(symbols) == 7502
+          assert len({s['name'] for s in symbols}) == 7502
+          for i, s in enumerate(symbols):
+              assert data['searchIndex'][s['name']] == i
+              root = ET.fromstring(s['svg'])
+              assert root.tag == '{http://www.w3.org/2000/svg}svg'
+              assert root.get('viewBox')
+          json.loads(Path('sf-symbols-8-introspection.json').read_text())
+          PY
+          sha256sum sf-symbols-8-currentcolor.json sf-symbols-8-introspection.json > SHA256SUMS.txt
+          sha256sum -c SHA256SUMS.txt
+
+      - name: Publish direct JSON downloads
+        working-directory: work
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          tag="sf-symbols-8-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          gh release create "$tag" sf-symbols-8-currentcolor.json sf-symbols-8-introspection.json SHA256SUMS.txt --target "$GITHUB_SHA" --title "SF Symbols 8 JSON" --notes "Regular weight catalog from third-party package; 7502 unique names; XML and JSON validated."
+
       - uses: actions/upload-artifact@v4
-        if: always()
         with:
           name: sf-symbols-8-currentcolor-json
           path: |
             work/sf-symbols-8-currentcolor.json
             work/sf-symbols-8-introspection.json
-          retention-days: 1
+            work/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 90
           compression-level: 9
