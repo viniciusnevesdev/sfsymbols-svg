@@ -28,10 +28,42 @@ jobs:
           python3 -c 'import xml.etree.ElementTree as E; E.parse("audit/sample.svg")'
           wc -l audit/native-list.txt
           sw_vers > audit/system.txt
+      - name: Export and validate native catalog
+        run: |
+          mkdir -p vectors
+          python3 - <<'PY'
+          import pathlib, re
+          names = sorted(set(pathlib.Path('audit/native-list.txt').read_text().splitlines()))
+          assert names and all(re.fullmatch(r'[A-Za-z0-9_.-]+', n) for n in names)
+          pathlib.Path('audit/batch.txt').write_text(''.join(f'{n} -f svg --weight regular --size 24 --viewbox tight --current-color -o vectors/{n}.svg\n' for n in names))
+          PY
+          sfsym batch --json < audit/batch.txt 2> audit/batch-log.jsonl || true
+          python3 - <<'PY'
+          import pathlib, json, xml.etree.ElementTree as ET
+          names = sorted(set(pathlib.Path('audit/native-list.txt').read_text().splitlines()))
+          symbols, failures = [], []
+          for n in names:
+              try:
+                  svg = pathlib.Path(f'vectors/{n}.svg').read_text()
+                  root = ET.fromstring(svg)
+                  assert root.get('viewBox')
+                  assert any(e.tag.endswith('path') and e.get('d') for e in root.iter())
+                  symbols.append(dict(name=n, svg=svg))
+              except Exception as e:
+                  failures.append(dict(name=n,error=str(e)))
+          pathlib.Path('audit/report.json').write_text(json.dumps(dict(expected=len(names), exported=len(symbols), failures=failures),indent=2))
+          pathlib.Path('audit/native-catalog.json').write_text(json.dumps(dict(source='macOS CoreGlyphs via sfsym', weight='regular', searchIndex={s['name']:i for i,s in enumerate(symbols)},symbols=symbols),separators=(',',':')))
+          print(f'Exported {len(symbols)} of {len(names)}')
+          PY
+          shasum -a 256 audit/native-catalog.json > audit/SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: native-symbol-audit
           path: |
             audit/native-list.txt
             audit/system.txt
+            audit/report.json
+            audit/batch-log.jsonl
+            audit/SHA256SUMS.txt
           retention-days: 7
